@@ -213,6 +213,27 @@ _parse_version() {
         terraform)
             out=$("$path" version 2>/dev/null | sed -n 's/^Terraform v\([0-9][^ ]*\).*/\1/p' | head -1)
             ;;
+        syft)
+            out=$("$path" version 2>/dev/null | sed -n 's/^Version:[[:space:]]*v\?\([0-9][^ ]*\).*/\1/p' | head -1)
+            if [ -z "$out" ]; then
+                out=$("$path" version 2>/dev/null | sed -n '1s/^syft[[:space:]]*v\?\([0-9][^ ]*\).*/\1/p')
+            fi
+            ;;
+        grype)
+            out=$("$path" version 2>/dev/null | sed -n 's/^Version:[[:space:]]*v\?\([0-9][^ ]*\).*/\1/p' | head -1)
+            if [ -z "$out" ]; then
+                out=$("$path" version 2>/dev/null | sed -n '1s/^grype[[:space:]]*-[[:space:]]*v\?\([0-9][^ ]*\).*/\1/p')
+            fi
+            ;;
+        trivy)
+            out=$("$path" --version 2>/dev/null | sed -n 's/^Version:[[:space:]]*v\?\([0-9][^ ]*\).*/\1/p' | head -1)
+            ;;
+        semgrep)
+            out=$("$path" --version 2>/dev/null | sed -n '1s/^v\?\([0-9][^ ]*\).*/\1/p')
+            ;;
+        checkov)
+            out=$("$path" --version 2>/dev/null | grep -o 'v\?[0-9][0-9A-Za-z.]*' | head -1)
+            ;;
     esac
     out=$(normalize_version "$out")
     printf '%s\n' "$out"

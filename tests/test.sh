@@ -767,6 +767,67 @@ OCI_VER=$(
 )
 assert_contains "oci version parse" "$OCI_VER" "3.50.0"
 
+SYFT_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/syft" 'printf "Application: syft\nVersion: 1.28.0\n"'
+    source_libs
+    _parse_version syft "$H/bin/syft"
+)
+assert_contains "syft version parse" "$SYFT_VER" "1.28.0"
+
+GRYPE_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/grype" 'echo "grype - 0.87.0"'
+    source_libs
+    _parse_version grype "$H/bin/grype"
+)
+assert_contains "grype version parse" "$GRYPE_VER" "0.87.0"
+
+TRIVY_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/trivy" 'printf "Version: 0.58.0\nDB: 2\n"'
+    source_libs
+    _parse_version trivy "$H/bin/trivy"
+)
+assert_contains "trivy version parse" "$TRIVY_VER" "0.58.0"
+
+SEMGREP_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/semgrep" 'echo "1.129.0"'
+    source_libs
+    _parse_version semgrep "$H/bin/semgrep"
+)
+assert_contains "semgrep version parse" "$SEMGREP_VER" "1.129.0"
+
+CHECKOV_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/checkov" 'echo "7.6.1"'
+    source_libs
+    _parse_version checkov "$H/bin/checkov"
+)
+assert_contains "checkov version parse" "$CHECKOV_VER" "7.6.1"
+
+SCANNER_PROVS=$(
+    source_libs
+    printf '%s %s %s %s %s' \
+        "$(resolve_provider syft linux)" \
+        "$(resolve_provider grype linux)" \
+        "$(resolve_provider trivy linux)" \
+        "$(resolve_provider semgrep linux)" \
+        "$(resolve_provider checkov linux)"
+)
+assert_contains "resolve_provider scanners" "$SCANNER_PROVS" "release-binary release-binary release-binary uv-tool uv-tool"
+
+SCANNER_ASSETS=$(
+    source_libs
+    export TB_OS=linux TB_ARCH=amd64
+    printf '%s %s %s' \
+        "$(_syft_release_asset 1.28.0 linux amd64)" \
+        "$(_grype_release_asset 0.87.0 linux amd64)" \
+        "$(_trivy_release_asset 0.58.0 linux amd64)"
+)
+assert_contains "scanner asset names" "$SCANNER_ASSETS" "syft_1.28.0_linux_amd64.tar.gz grype_0.87.0_linux_amd64.tar.gz trivy_0.58.0_linux-64bit.tar.gz"
+
 GCURL_OUT=$(
     source_libs
     gcloud_archive_url 502.0.0 linux amd64; echo

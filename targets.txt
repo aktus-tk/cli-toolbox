@@ -19,6 +19,13 @@ terraform
 # helm
 # herdr
 
+# Security scanners (optional; explicit install only)
+# syft
+# grype
+# trivy
+# semgrep
+# checkov
+
 # AI agents (optional)
 # opencode
 # agent       # Cursor Agent CLI
