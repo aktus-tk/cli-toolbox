@@ -933,12 +933,16 @@ _grype_checksums_asset() {
 _trivy_release_asset() {
     local ver="$1" os="$2" arch="$3"
     case "$os-$arch" in
-        linux-amd64) printf 'trivy_%s_linux-64bit.tar.gz' "$ver" ;;
-        linux-arm64) printf 'trivy_%s_linux-ARM64.tar.gz' "$ver" ;;
+        linux-amd64) printf 'trivy_%s_Linux-64bit.tar.gz' "$ver" ;;
+        linux-arm64) printf 'trivy_%s_Linux-ARM64.tar.gz' "$ver" ;;
         darwin-amd64) printf 'trivy_%s_macOS-64bit.tar.gz' "$ver" ;;
         darwin-arm64) printf 'trivy_%s_macOS-ARM64.tar.gz' "$ver" ;;
         *) return 1 ;;
     esac
+}
+
+_trivy_checksums_asset() {
+    printf 'trivy_%s_checksums.txt' "$1"
 }
 
 # install_anchore_release_binary <cli> <repo> <asset_fn> <checksums_fn>
@@ -1047,7 +1051,7 @@ install_trivy() {
     fi
     tmp="$TB_TMPDIR"
     asset_url=$(github_asset_url aquasecurity/trivy "$tag" "$asset" "$body")
-    checksum_url=$(github_asset_url aquasecurity/trivy "$tag" "checksums.txt" "$body")
+    checksum_url=$(github_asset_url aquasecurity/trivy "$tag" "$(_trivy_checksums_asset "$latest")" "$body")
     log_info "trivy: downloading ${checksum_url}"
     if ! download_file "$checksum_url" "$tmp/checksums.txt"; then
         TB_DETAIL="download failed (checksums)"

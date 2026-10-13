@@ -826,7 +826,7 @@ SCANNER_ASSETS=$(
         "$(_grype_release_asset 0.87.0 linux amd64)" \
         "$(_trivy_release_asset 0.58.0 linux amd64)"
 )
-assert_contains "scanner asset names" "$SCANNER_ASSETS" "syft_1.28.0_linux_amd64.tar.gz grype_0.87.0_linux_amd64.tar.gz trivy_0.58.0_linux-64bit.tar.gz"
+assert_contains "scanner asset names" "$SCANNER_ASSETS" "syft_1.28.0_linux_amd64.tar.gz grype_0.87.0_linux_amd64.tar.gz trivy_0.58.0_Linux-64bit.tar.gz"
 
 GCURL_OUT=$(
     source_libs
