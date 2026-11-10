@@ -1488,7 +1488,7 @@ install_agent() {
         fi
     fi
     log_info "agent: running official installer (isolated under ${CLI_TOOLBOX_HOME})"
-    if ! env HOME="$CLI_TOOLBOX_HOME" sh "$script" >/dev/null 2>&1; then
+    if ! env HOME="$CLI_TOOLBOX_HOME" bash "$script" >/dev/null 2>&1; then
         rm -rf "$store"
         if [ -n "$backup" ] && [ -d "$backup" ]; then
             mv "$backup" "$store" || true
