@@ -3,7 +3,8 @@
 # Requires lib/common.sh and lib/packages.sh to be sourced first.
 
 SUPPORTED_CLIS=(uv gh glow coscli rg mlr tccli aws gcloud granted saml2aws az terraform \
-    kubectl helm herdr oci opencode agent codebuddy claude codex agy)
+    kubectl helm herdr oci opencode agent codebuddy claude codex agy \
+    syft grype trivy semgrep checkov)
 UNSUPPORTED_CLIS=()
 
 is_supported() {
@@ -85,6 +86,24 @@ resolve_provider() {
         kubectl | helm)
             printf '%s' "release-binary"
             ;;
+        syft | grype | trivy)
+            case "$os" in
+                darwin)
+                    if has_brew; then
+                        printf '%s' "brew"
+                    else
+                        printf '%s' "release-binary"
+                    fi
+                    ;;
+                *) printf '%s' "release-binary" ;;
+            esac
+            ;;
+        semgrep | checkov)
+            case "$os" in
+                darwin | linux) printf '%s' "uv-tool" ;;
+                *) printf '%s' "unknown" ;;
+            esac
+            ;;
         herdr)
             case "$os" in
                 darwin)
@@ -154,6 +173,8 @@ cli_uv_tool_package() {
     case "$1" in
         tccli) printf '%s' "tccli" ;;
         oci) printf '%s' "oci-cli" ;;
+        semgrep) printf '%s' "semgrep" ;;
+        checkov) printf '%s' "checkov" ;;
     esac
 }
 
@@ -259,7 +280,7 @@ cli_is_toolbox_managed() {
             [ -e "$CLI_TOOLBOX_HOME/bin/aws" ] || [ -L "$CLI_TOOLBOX_HOME/bin/aws" ] \
                 || [ -d "$CLI_TOOLBOX_HOME/tools/aws-cli" ]
             ;;
-        tccli | oci)
+        tccli | oci | semgrep | checkov)
             path=$(uv_tool_executable_path "$cli" 2>/dev/null) || path=""
             [ -n "$path" ] && path_is_uv_tool_managed "$path" "$cli"
             ;;
@@ -708,7 +729,8 @@ list_latest_version() {
     local name="$1" body ver="" pkg="" provider=""
     provider=$(cli_preferred_provider "$name")
     case "$name" in
-        glow | coscli | rg | mlr | opencode | granted | saml2aws | herdr)
+        glow | coscli | rg | mlr | opencode | granted | saml2aws | herdr \
+            | syft | grype | trivy)
             body=$(github_release_json "$(list_repo "$name")" 2>/dev/null) || body=""
             [ -n "$body" ] && ver=$(github_version_from_json "$body" 2>/dev/null)
             ;;
@@ -747,6 +769,9 @@ list_latest_version() {
                 ver=$(get_latest_version_pypi oci-cli 2>/dev/null) || ver=""
             fi
             ;;
+        semgrep | checkov)
+            ver=$(get_latest_version_pypi "$name" 2>/dev/null) || ver=""
+            ;;
         kubectl)
             ver=$(kubectl_latest_version 2>/dev/null) || ver=""
             ;;
@@ -773,6 +798,9 @@ list_repo() {
         saml2aws) printf '%s' "Versent/saml2aws" ;;
         herdr) printf '%s' "herdrdev/herdr" ;;
         oci) printf '%s' "oracle/oci-cli" ;;
+        syft) printf '%s' "anchore/syft" ;;
+        grype) printf '%s' "anchore/grype" ;;
+        trivy) printf '%s' "aquasecurity/trivy" ;;
     esac
 }
 

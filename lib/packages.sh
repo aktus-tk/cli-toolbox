@@ -25,6 +25,7 @@ cli_package_name() {
                 codebuddy) printf '%s' "codebuddy-code" ;;
                 terraform) printf '%s' "terraform" ;;
                 oci) printf '%s' "oci-cli" ;;
+                syft | grype | trivy | semgrep | checkov) printf '%s' "$cli" ;;
             esac
             ;;
         brew-cask)

@@ -898,6 +898,262 @@ _herdr_release_asset() {
     printf 'herdr-%s-%s' "$os_name" "$arch_name"
 }
 
+# ---------------------------------------------------------------------------
+# security scanners (syft / grype / trivy) — GitHub release binaries
+# ---------------------------------------------------------------------------
+
+_scanner_arch_label() {
+    case "$1" in
+        amd64) printf '%s' "amd64" ;;
+        arm64) printf '%s' "arm64" ;;
+        *) return 1 ;;
+    esac
+}
+
+_syft_release_asset() {
+    local ver="$1" os="$2" arch="$3" a=""
+    a=$(_scanner_arch_label "$arch") || return 1
+    printf 'syft_%s_%s_%s.tar.gz' "$ver" "$os" "$a"
+}
+
+_syft_checksums_asset() {
+    printf 'syft_%s_checksums.txt' "$1"
+}
+
+_grype_release_asset() {
+    local ver="$1" os="$2" arch="$3" a=""
+    a=$(_scanner_arch_label "$arch") || return 1
+    printf 'grype_%s_%s_%s.tar.gz' "$ver" "$os" "$a"
+}
+
+_grype_checksums_asset() {
+    printf 'grype_%s_checksums.txt' "$1"
+}
+
+_trivy_release_asset() {
+    local ver="$1" os="$2" arch="$3"
+    case "$os-$arch" in
+        linux-amd64) printf 'trivy_%s_Linux-64bit.tar.gz' "$ver" ;;
+        linux-arm64) printf 'trivy_%s_Linux-ARM64.tar.gz' "$ver" ;;
+        darwin-amd64) printf 'trivy_%s_macOS-64bit.tar.gz' "$ver" ;;
+        darwin-arm64) printf 'trivy_%s_macOS-ARM64.tar.gz' "$ver" ;;
+        *) return 1 ;;
+    esac
+}
+
+_trivy_checksums_asset() {
+    printf 'trivy_%s_checksums.txt' "$1"
+}
+
+# install_anchore_release_binary <cli> <repo> <asset_fn> <checksums_fn>
+# Shared installer for syft/grype style releases (checksums.txt naming).
+# asset_fn / checksums_fn take <version> and print the asset filename.
+install_anchore_release_binary() {
+    local cli="$1" repo="$2" asset_fn="$3" checksums_fn="$4"
+    TB_STATE=error
+    TB_DETAIL=""
+    local body latest installed tag asset_url checksum_url cktext expected tmp src ver
+    body=$(github_release_json "$repo") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    latest=$(github_version_from_json "$body") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    installed=$(get_installed_version "$cli")
+    if [ -n "$installed" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    tag="v${latest}"
+    if ! make_tempdir; then
+        TB_DETAIL="cannot create temp directory"
+        return 1
+    fi
+    tmp="$TB_TMPDIR"
+    asset=$("$asset_fn" "$latest" "$TB_OS" "$TB_ARCH") || { TB_DETAIL="unsupported platform"; return 1; }
+    checksums_asset=$("$checksums_fn" "$latest")
+    asset_url=$(github_asset_url "$repo" "$tag" "$asset" "$body")
+    checksum_url=$(github_asset_url "$repo" "$tag" "$checksums_asset" "$body")
+    log_info "${cli}: downloading ${checksums_asset}"
+    if ! download_file "$checksum_url" "$tmp/checksums.txt"; then
+        TB_DETAIL="download failed (checksums)"
+        return 1
+    fi
+    cktext=$(<"$tmp/checksums.txt")
+    expected=$(checksum_for "$cktext" "$asset") || { TB_DETAIL="checksum entry not found for ${asset}"; return 1; }
+    log_info "${cli}: downloading ${asset_url}"
+    if ! download_file "$asset_url" "$tmp/$asset"; then
+        TB_DETAIL="download failed"
+        return 1
+    fi
+    if ! verify_sha256 "$tmp/$asset" "$expected"; then
+        TB_DETAIL="checksum mismatch"
+        return 1
+    fi
+    if ! extract_archive "$tmp/$asset" "$tmp/x"; then
+        TB_DETAIL="extraction failed"
+        return 1
+    fi
+    src=$(_find_in_archive "$tmp/x" "$cli")
+    [ -n "$src" ] || { TB_DETAIL="binary not found in archive"; return 1; }
+    if ! atomic_install "$src" "$CLI_TOOLBOX_HOME/bin/$cli"; then
+        TB_DETAIL="failed to place binary"
+        return 1
+    fi
+    ver=$(get_installed_version "$cli")
+    manifest_record "$cli" release-binary "$ver" "$CLI_TOOLBOX_HOME/bin/$cli"
+    _finish_install "$cli" "$installed" "$ver"
+}
+
+install_syft() {
+    local provider=""
+    _installer_start || return 1
+    provider=$(resolve_provider syft "$TB_OS")
+    if [ "$provider" = "brew" ]; then
+        install_package_cli syft brew
+        return $?
+    fi
+    install_anchore_release_binary syft anchore/syft _syft_release_asset _syft_checksums_asset
+}
+
+install_grype() {
+    local provider=""
+    _installer_start || return 1
+    provider=$(resolve_provider grype "$TB_OS")
+    if [ "$provider" = "brew" ]; then
+        install_package_cli grype brew
+        return $?
+    fi
+    install_anchore_release_binary grype anchore/grype _grype_release_asset _grype_checksums_asset
+}
+
+install_trivy() {
+    local provider=""
+    _installer_start || return 1
+    provider=$(resolve_provider trivy "$TB_OS")
+    if [ "$provider" = "brew" ]; then
+        install_package_cli trivy brew
+        return $?
+    fi
+    TB_STATE=error
+    TB_DETAIL=""
+    local body latest installed asset tag asset_url checksum_url cktext expected tmp ver
+    body=$(github_release_json aquasecurity/trivy) || { TB_DETAIL="cannot determine latest version"; return 1; }
+    latest=$(github_version_from_json "$body") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    installed=$(get_installed_version trivy)
+    if [ -n "$installed" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    asset=$(_trivy_release_asset "$latest" "$TB_OS" "$TB_ARCH") || { TB_DETAIL="unsupported platform"; return 1; }
+    tag="v${latest}"
+    if ! make_tempdir; then
+        TB_DETAIL="cannot create temp directory"
+        return 1
+    fi
+    tmp="$TB_TMPDIR"
+    asset_url=$(github_asset_url aquasecurity/trivy "$tag" "$asset" "$body")
+    checksum_url=$(github_asset_url aquasecurity/trivy "$tag" "$(_trivy_checksums_asset "$latest")" "$body")
+    log_info "trivy: downloading ${checksum_url}"
+    if ! download_file "$checksum_url" "$tmp/checksums.txt"; then
+        TB_DETAIL="download failed (checksums)"
+        return 1
+    fi
+    cktext=$(<"$tmp/checksums.txt")
+    expected=$(checksum_for "$cktext" "$asset") || { TB_DETAIL="checksum entry not found for ${asset}"; return 1; }
+    log_info "trivy: downloading ${asset_url}"
+    if ! download_file "$asset_url" "$tmp/$asset"; then
+        TB_DETAIL="download failed"
+        return 1
+    fi
+    if ! verify_sha256 "$tmp/$asset" "$expected"; then
+        TB_DETAIL="checksum mismatch"
+        return 1
+    fi
+    if ! extract_archive "$tmp/$asset" "$tmp/x"; then
+        TB_DETAIL="extraction failed"
+        return 1
+    fi
+    src=$(_find_in_archive "$tmp/x" trivy)
+    [ -n "$src" ] || { TB_DETAIL="binary not found in archive"; return 1; }
+    if ! atomic_install "$src" "$CLI_TOOLBOX_HOME/bin/trivy"; then
+        TB_DETAIL="failed to place binary"
+        return 1
+    fi
+    ver=$(get_installed_version trivy)
+    manifest_record trivy release-binary "$ver" "$CLI_TOOLBOX_HOME/bin/trivy"
+    _finish_install trivy "$installed" "$ver"
+}
+
+# ---------------------------------------------------------------------------
+# semgrep / checkov — uv tool (Python CLIs, isolated)
+# ---------------------------------------------------------------------------
+
+install_python_scanner() {
+    local cli="$1" pkg="" latest="" installed="" ver="" uv="" tool_bin="" uv_path=""
+    pkg=$(cli_uv_tool_package "$cli")
+    [ -n "$pkg" ] || { TB_DETAIL="no uv tool package for ${cli}"; return 1; }
+    if ! _ensure_uv_on_path; then
+        TB_DETAIL="uv is required for ${cli} (install uv first)"
+        return 1
+    fi
+    latest=$(get_latest_version_pypi "$pkg" 2>/dev/null) || latest=""
+    installed=""
+    uv_path=$(uv_tool_executable_path "$cli" 2>/dev/null) || uv_path=""
+    if [ -n "$uv_path" ]; then
+        installed=$(_parse_version "$cli" "$uv_path")
+    fi
+    if [ -n "$installed" ] && [ -n "$latest" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    uv=$(uv_bin)
+    tool_bin=$(uv_tool_bin_dir)
+    mkdir -p "$tool_bin"
+    _ensure_path_prefix "$tool_bin"
+    if uv_tool_has "$pkg"; then
+        UV_TOOL_BIN_DIR="$tool_bin" "$uv" tool uninstall "$pkg" >/dev/null 2>&1 || true
+    fi
+    rm -f "$CLI_TOOLBOX_HOME/bin/$cli"
+    log_info "${cli}: uv tool install --upgrade ${pkg} (bin dir: ${tool_bin})"
+    if ! UV_TOOL_BIN_DIR="$tool_bin" "$uv" tool install --upgrade --force "$pkg" >/dev/null 2>&1; then
+        TB_DETAIL="uv tool install failed for ${cli}"
+        return 1
+    fi
+    if ! uv_tool_has "$pkg"; then
+        TB_DETAIL="uv tool install failed for ${cli}"
+        return 1
+    fi
+    ver=""
+    uv_path=$(uv_tool_executable_path "$cli" 2>/dev/null) || uv_path=""
+    if [ -n "$uv_path" ]; then
+        ver=$(_parse_version "$cli" "$uv_path")
+    fi
+    if [ -z "$ver" ]; then
+        TB_DETAIL="installed but version check failed"
+        return 1
+    fi
+    if [ -n "$latest" ] && [ "$ver" != "$latest" ] && version_gt "$latest" "$ver"; then
+        TB_DETAIL="still ${ver} after install (latest ${latest})"
+        return 1
+    fi
+    manifest_record "$cli" uv-tool "$ver" "${uv_path:-$tool_bin/$cli}"
+    _finish_install "$cli" "$installed" "$ver"
+}
+
+install_semgrep() {
+    TB_STATE=error
+    TB_DETAIL=""
+    _installer_start || return 1
+    install_python_scanner semgrep
+}
+
+install_checkov() {
+    TB_STATE=error
+    TB_DETAIL=""
+    _installer_start || return 1
+    install_python_scanner checkov
+}
+
 install_herdr() {
     local provider=""
     _installer_start || return 1
@@ -1874,6 +2130,31 @@ _delete_oci() {
     return 0
 }
 
+_delete_python_scanner() {
+    local cli="$1" uv="" tool_bin="" pkg="" exe=""
+    TB_STATE=error
+    TB_DETAIL=""
+    if ! cli_is_toolbox_managed "$cli"; then
+        TB_STATE=skipped-not-managed
+        TB_DETAIL="not managed by cli-toolbox"
+        return 0
+    fi
+    pkg=$(cli_uv_tool_package "$cli")
+    tool_bin=$(uv_tool_bin_dir)
+    if uv=$(uv_bin); then
+        UV_TOOL_BIN_DIR="$tool_bin" "$uv" tool uninstall "$pkg" >/dev/null 2>&1 || true
+    fi
+    exe="$tool_bin/$cli"
+    if [ -e "$exe" ] || [ -L "$exe" ]; then
+        rm -f "$exe"
+    fi
+    rm -f "$CLI_TOOLBOX_HOME/bin/$cli"
+    manifest_remove "$cli"
+    TB_STATE=deleted
+    TB_DETAIL="removed uv-tool install"
+    return 0
+}
+
 _delete_aws() {
     TB_STATE=error
     TB_DETAIL=""
@@ -1964,6 +2245,22 @@ run_uninstaller() {
             fi
             ;;
         coscli | kubectl | helm) _delete_release_binary "$name" ;;
+        syft | grype | trivy)
+            provider=$(resolve_provider "$name" "${TB_OS:-linux}")
+            if [ "$provider" = "brew" ]; then
+                _delete_package_cli "$name"
+            else
+                _delete_release_binary "$name"
+            fi
+            ;;
+        semgrep | checkov)
+            provider=$(resolve_provider "$name" "${TB_OS:-linux}")
+            if [ "$provider" = "uv-tool" ]; then
+                _delete_python_scanner "$name"
+            else
+                _delete_package_cli "$name"
+            fi
+            ;;
         oci) _delete_oci ;;
         agent) _delete_agent ;;
         claude | codex | agy) _delete_manifest_binary "$name" ;;
@@ -2013,6 +2310,11 @@ run_installer() {
         kubectl) install_kubectl ;;
         helm) install_helm ;;
         herdr) install_herdr ;;
+        syft) install_syft ;;
+        grype) install_grype ;;
+        trivy) install_trivy ;;
+        semgrep) install_semgrep ;;
+        checkov) install_checkov ;;
         oci) install_oci ;;
         opencode) install_opencode ;;
         agent) install_agent ;;

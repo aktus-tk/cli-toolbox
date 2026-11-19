@@ -198,7 +198,8 @@ terraform
 `SUPPORTED_CLIS` に含まれるが `targets.txt` に無い CLI（明示指定でインストール）:
 
 ```bash
-az coscli granted saml2aws oci kubectl helm herdr opencode agent codebuddy claude codex agy
+az coscli granted saml2aws oci kubectl helm herdr opencode agent codebuddy claude codex agy \
+syft grype trivy semgrep checkov
 ```
 
 ## CLI の説明（標準 / 任意）
@@ -231,6 +232,11 @@ az coscli granted saml2aws oci kubectl helm herdr opencode agent codebuddy claud
 | 任意 | AI Agent | `claude` | AIエージェントCLI（Claude Code） |
 | 任意 | AI Agent | `codex` | AIエージェントCLI（Codex） |
 | 任意 | AI Agent | `agy` | AIエージェントCLI（Antigravity） |
+| 任意 | Security | `syft` | SBOM生成（Syft）。`install syft` で明示指定 |
+| 任意 | Security | `grype` | SBOMベースCVEスキャン（Grype） |
+| 任意 | Security | `trivy` | CVE / IaC / Secret スキャン（Trivy） |
+| 任意 | Security | `semgrep` | SAST（Semgrep CE、uv tool 隔離） |
+| 任意 | Security | `checkov` | IaCスキャン（Checkov、uv tool 隔離） |
 
 ## CLI ごとの管理方式（provider 選択表）
 
@@ -259,6 +265,11 @@ az coscli granted saml2aws oci kubectl helm herdr opencode agent codebuddy claud
 | `claude` | official-installer | official-installer |
 | `codex` | official-installer | official-installer |
 | `agy` | official-installer | official-installer |
+| `syft` | release-binary | brew（未導入時は release-binary） |
+| `grype` | release-binary | brew（未導入時は release-binary） |
+| `trivy` | release-binary | brew（未導入時は release-binary） |
+| `semgrep` | uv-tool | uv-tool |
+| `checkov` | uv-tool | uv-tool |
 
 ## 組み合わせ可能な関連ツール
 
