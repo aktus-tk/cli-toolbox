@@ -90,6 +90,9 @@ mv ~/.cloud-toolbox ~/.cli-toolbox   # 既存の導入を引き継ぐ場合
 
 `tccli`（uv tool）は `~/.local/bin` に配置されます。
 
+`cf`（npm package）は Node.js v24 LTS（nodejs.org 公式アーカイブ、SHASUMS256.txt 検証済み）を
+`tools/node/` に隔離導入して使用します。system の Node.js には触れません。
+
 ## PATH 設定
 
 Linux:
@@ -198,8 +201,8 @@ terraform
 `SUPPORTED_CLIS` に含まれるが `targets.txt` に無い CLI（明示指定でインストール）:
 
 ```bash
-az coscli granted saml2aws oci kubectl helm herdr opencode agent codebuddy claude codex agy \
-syft grype trivy semgrep checkov
+az coscli granted saml2aws oci kubectl kubectl-neat helm eksctl herdr opencode agent codebuddy claude codex agy \
+syft grype trivy semgrep checkov cf
 ```
 
 ## CLI の説明（標準 / 任意）
@@ -222,9 +225,12 @@ syft grype trivy semgrep checkov
 | 任意 | Cloud CLI | `az` | Azure操作 |
 | 任意 | Cloud CLI | `coscli` | COSへ直接ファイル転送するときだけ |
 | 任意 | Cloud CLI | `oci` | Oracle Cloud操作（`targets.txt`ではコメントアウト中） |
+| 標準 | Cloud CLI | `cf` | Cloudflare操作（Cloudflare公式 `cloudflare/cf`、npm package） |
 | 標準 | IaC | `terraform` | IaC調査・変更・検証 |
 | 任意 | Kubernetes | `kubectl` | Kubernetes操作 |
 | 任意 | Kubernetes | `helm` | Kubernetesへのアプリ配布 |
+| 任意 | Kubernetes | `eksctl` | Amazon EKSクラスタ操作 |
+| 任意 | Kubernetes | `kubectl-neat` | kubectl出力の不要フィールド除去 |
 | 任意 | AI Agent | `herdr` | コーディングエージェント向けターミナルランタイム |
 | 任意 | AI Agent | `opencode` | AIエージェントCLI（OpenCode） |
 | 任意 | AI Agent | `agent` | AIエージェントCLI（Cursor Agent CLI） |
@@ -253,8 +259,11 @@ syft grype trivy semgrep checkov
 | `terraform` | apt (HashiCorp) | brew (`hashicorp/tap`) |
 | `kubectl` | release-binary | release-binary |
 | `helm` | release-binary | release-binary |
+| `eksctl` | release-binary | release-binary |
+| `kubectl-neat` | release-binary | release-binary |
 | `herdr` | release-binary | brew（未導入時は release-binary） |
 | `oci` | uv-tool | brew（未導入時は uv-tool） |
+| `cf` | npm-package | npm-package |
 | `glow` | release-binary | brew（未導入時は release-binary） |
 | `coscli` | release-binary | release-binary |
 | `rg` | release-binary | brew（未導入時は release-binary） |

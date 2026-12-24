@@ -7,6 +7,7 @@ mlr
 aws
 gcloud
 tccli
+cf
 terraform
 
 # Optional CLIs (uncomment to add to default install, or install explicitly)
@@ -17,6 +18,8 @@ terraform
 # oci
 # kubectl
 # helm
+# eksctl
+# kubectl-neat
 # herdr
 
 # Security scanners (optional; explicit install only)

@@ -227,6 +227,194 @@ install_tccli() {
 }
 
 # ---------------------------------------------------------------------------
+# cf — Cloudflare official CLI (npm package, isolated under tools/cf)
+# ---------------------------------------------------------------------------
+
+# npm verifies the package integrity (shasum) against registry metadata itself.
+
+# _cf_install_node: install the latest v24 LTS under tools/node (official
+# nodejs.org archive, SHASUMS256.txt verified). Never touches system Node.
+_cf_install_node() {
+    local ver name url shasums hash_dir tarball root tmp
+    ver=$(cf_node_latest_version 2>/dev/null) || {
+        TB_DETAIL="cannot determine latest Node v24 LTS version (nodejs.org)"
+        return 1
+    }
+    name=$(cf_node_archive_name "$ver") || {
+        TB_DETAIL="unsupported platform for Node.js archive (${TB_OS:-?}/${TB_ARCH:-?})"
+        return 1
+    }
+    root=$(cf_node_root)
+    if [ -x "$(cf_node_bin)" ] \
+        && [ "$("$(cf_node_bin)" --version 2>/dev/null)" = "v$ver" ]; then
+        return 0
+    fi
+    make_tempdir || {
+        TB_DETAIL="cannot create temp dir for Node.js download"
+        return 1
+    }
+    hash_dir="$TB_TMPDIR"
+    tarball="$hash_dir/$name"
+    url="$(cf_node_dist_base)/v${ver}/${name}"
+    shasums="$hash_dir/SHASUMS256.txt"
+    log_info "cf: downloading Node.js v${ver} (${url})"
+    download_file "$url" "$tarball" || {
+        TB_DETAIL="failed to download Node.js v${ver}"
+        return 1
+    }
+    download_file "$(cf_node_dist_base)/v${ver}/SHASUMS256.txt" "$shasums" || {
+        TB_DETAIL="failed to download Node.js SHASUMS256.txt"
+        return 1
+    }
+    hash=$(checksum_for "$(cat "$shasums")" "$name") || {
+        TB_DETAIL="Node.js checksum entry not found for $name"
+        return 1
+    }
+    verify_sha256 "$tarball" "$hash" || {
+        TB_DETAIL="Node.js archive checksum mismatch"
+        return 1
+    }
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/cli-toolbox.node.XXXXXX") || {
+        TB_DETAIL="cannot create temp dir for Node.js extraction"
+        return 1
+    }
+    __TB_TEMPDIRS+=("$tmp")
+    extract_archive "$tarball" "$tmp" || {
+        TB_DETAIL="failed to extract Node.js archive"
+        return 1
+    }
+    if [ ! -x "$tmp/${name%.tar.gz}/bin/node" ]; then
+        TB_DETAIL="node binary not found after extraction"
+        return 1
+    fi
+    if [ -d "$root" ]; then
+        rm -rf "$root"
+    fi
+    mkdir -p "$(dirname "$root")" || {
+        TB_DETAIL="cannot create $(dirname "$root")"
+        return 1
+    }
+    mv "$tmp/${name%.tar.gz}" "$root" || {
+        TB_DETAIL="failed to place managed Node.js"
+        return 1
+    }
+    return 0
+}
+
+# _cf_write_wrapper <verdir>: bin/cf becomes a small wrapper that prepends the
+# managed Node bin dir to PATH and execs the real cf entrypoint. Atomic mv.
+_cf_write_wrapper() {
+    local verdir="$1" bin name tmp
+    bin="$CLI_TOOLBOX_HOME/bin"
+    name="cf"
+    mkdir -p "$bin" || return 1
+    tmp=$(mktemp "$bin/.${name}.tmp.XXXXXX") || return 1
+    {
+        printf '#!/bin/sh\n'
+        printf 'PATH="%s/bin:$PATH"\n' "$(cf_node_root)"
+        printf 'export PATH\n'
+        printf 'exec "%s/node_modules/.bin/cf" "$@"\n' "$verdir"
+    } >"$tmp" || {
+        rm -f "$tmp"
+        return 1
+    }
+    chmod +x "$tmp"
+    if ! mv -f "$tmp" "$bin/$name"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    return 0
+}
+
+# _cf_prune_versions <current_ver>: keep the current version and one previous,
+# remove the rest (all under tools/cf, which cli-toolbox owns).
+_cf_prune_versions() {
+    local current_ver="$1" versions_dir dir count=0 ver
+    versions_dir=$(cf_versions_root)
+    [ -d "$versions_dir" ] || return 0
+    for dir in "$versions_dir"/*; do
+        [ -d "$dir" ] || continue
+        ver=$(basename "$dir")
+        [ "$ver" = "$current_ver" ] && continue
+        count=$((count + 1))
+        if [ "$count" -gt 1 ]; then
+            rm -rf "$dir"
+        fi
+    done
+}
+
+install_cf() {
+    TB_STATE=error
+    TB_DETAIL=""
+    _installer_start || return 1
+    local latest installed verdir ver npm_cmd
+    latest=$(npm_latest_version cf 2>/dev/null) || {
+        TB_DETAIL="cannot determine latest version (npm registry)"
+        return 1
+    }
+    installed=$(cf_managed_version 2>/dev/null) || installed=""
+    if [ -n "$installed" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    _cf_install_node || return 1
+    if [ ! -x "$(cf_node_bin)" ]; then
+        TB_DETAIL="managed Node.js not available for cf"
+        return 1
+    fi
+    verdir="$(cf_versions_root)/$latest"
+    if [ -d "$verdir" ]; then
+        rm -rf "$verdir"
+    fi
+    mkdir -p "$verdir" "$CLI_TOOLBOX_HOME/bin" || {
+        TB_DETAIL="cannot create cf directories"
+        return 1
+    }
+    npm_cmd="$(cf_node_root)/bin/npm"
+    [ -x "$npm_cmd" ] || npm_cmd=$(command -v npm 2>/dev/null) || npm_cmd="npm"
+    log_info "cf: npm install --prefix ${verdir} cf@${latest} (npm verifies package integrity)"
+    if ! PATH="$(cf_node_root)/bin:$PATH" "$npm_cmd" install --prefix "$verdir" "cf@$latest" >/dev/null 2>&1; then
+        rm -rf "$verdir"
+        TB_DETAIL="npm install failed for cf"
+        return 1
+    fi
+    if [ ! -e "$verdir/node_modules/.bin/cf" ]; then
+        rm -rf "$verdir"
+        TB_DETAIL="cf binary not found after npm install"
+        return 1
+    fi
+    if ! _cf_write_wrapper "$verdir"; then
+        TB_DETAIL="failed to create cf wrapper in bin"
+        return 1
+    fi
+    _cf_prune_versions "$latest"
+    ver=$(_parse_version cf "$(cf_managed_bin)")
+    if [ -z "$ver" ]; then
+        TB_DETAIL="installed but version check failed"
+        return 1
+    fi
+    manifest_record cf npm-package "$ver" "$(cf_managed_bin)"
+    _finish_install cf "$installed" "$ver"
+}
+
+_delete_cf() {
+    TB_STATE=error
+    TB_DETAIL=""
+    if ! cli_is_toolbox_managed cf; then
+        TB_STATE=skipped-not-managed
+        TB_DETAIL="not managed by cli-toolbox"
+        return 0
+    fi
+    _remove_bin_link cf
+    rm -rf "$CLI_TOOLBOX_HOME/tools/cf" "$CLI_TOOLBOX_HOME/tools/node"
+    manifest_remove cf
+    TB_STATE=deleted
+    TB_DETAIL="removed npm-package install"
+    return 0
+}
+
+# ---------------------------------------------------------------------------
 # apt / brew package CLIs
 # ---------------------------------------------------------------------------
 
@@ -1295,6 +1483,122 @@ install_helm() {
     _finish_install helm "$installed" "$ver"
 }
 
+_eksctl_release_asset() {
+    local ver="$1" os="$2" arch="$3" os_label="" arch_label=""
+    os_label=$(_release_os_label) || return 1
+    case "$arch" in
+        amd64) arch_label=amd64 ;;
+        arm64) arch_label=arm64 ;;
+        *) return 1 ;;
+    esac
+    printf 'eksctl_%s_%s.tar.gz' "$os_label" "$arch_label"
+}
+
+install_eksctl() {
+    TB_STATE=error
+    TB_DETAIL=""
+    _installer_start || return 1
+    local body latest installed asset tag asset_url checksum_url tmp cktext expected src ver
+    body=$(github_release_json eksctl-io/eksctl) || { TB_DETAIL="cannot determine latest version"; return 1; }
+    latest=$(github_version_from_json "$body") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    installed=$(get_installed_version eksctl)
+    if [ -n "$installed" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    asset=$(_eksctl_release_asset "$latest" "$TB_OS" "$TB_ARCH") || { TB_DETAIL="unsupported platform"; return 1; }
+    tag="v${latest}"
+    if ! make_tempdir; then
+        TB_DETAIL="cannot create temp directory"
+        return 1
+    fi
+    tmp="$TB_TMPDIR"
+    asset_url=$(github_asset_url eksctl-io/eksctl "$tag" "$asset" "$body")
+    checksum_url=$(github_asset_url eksctl-io/eksctl "$tag" "eksctl_checksums.txt" "$body")
+    log_info "eksctl: downloading ${asset_url}"
+    if ! download_file "$checksum_url" "$tmp/checksums.txt"; then
+        TB_DETAIL="download failed (checksums)"
+        return 1
+    fi
+    cktext=$(<"$tmp/checksums.txt")
+    expected=$(checksum_for "$cktext" "$asset") || { TB_DETAIL="checksum entry not found for ${asset}"; return 1; }
+    if ! download_file "$asset_url" "$tmp/$asset"; then
+        TB_DETAIL="download failed"
+        return 1
+    fi
+    if ! verify_sha256 "$tmp/$asset" "$expected"; then
+        TB_DETAIL="checksum mismatch"
+        return 1
+    fi
+    if ! extract_archive "$tmp/$asset" "$tmp/x"; then
+        TB_DETAIL="extraction failed"
+        return 1
+    fi
+    src=$(_find_in_archive "$tmp/x" eksctl)
+    [ -n "$src" ] || { TB_DETAIL="binary not found in archive"; return 1; }
+    if ! atomic_install "$src" "$CLI_TOOLBOX_HOME/bin/eksctl"; then
+        TB_DETAIL="failed to place binary"
+        return 1
+    fi
+    ver=$(get_installed_version eksctl)
+    manifest_record eksctl release-binary "$ver" "$CLI_TOOLBOX_HOME/bin/eksctl"
+    _finish_install eksctl "$installed" "$ver"
+}
+
+install_kubectl_neat() {
+    TB_STATE=error
+    TB_DETAIL=""
+    _installer_start || return 1
+    local latest installed body asset tag asset_url checksum_url tmp cktext expected src ver
+    body=$(github_release_json "$(list_repo kubectl-neat)") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    latest=$(github_version_from_json "$body") || { TB_DETAIL="cannot determine latest version"; return 1; }
+    installed=$(get_installed_version kubectl-neat)
+    if [ -n "$installed" ] && [ "$installed" = "$latest" ]; then
+        TB_STATE=unchanged
+        TB_DETAIL="$installed"
+        return 0
+    fi
+    tag="v${latest}"
+    asset="kubectl-neat_${TB_OS}_${TB_ARCH}.tar.gz"
+    asset_url=$(github_asset_url "$(list_repo kubectl-neat)" "$tag" "$asset" "$body")
+    checksum_url=$(github_asset_url "$(list_repo kubectl-neat)" "$tag" "checksums.txt" "$body")
+    if ! make_tempdir; then
+        TB_DETAIL="cannot create temp directory"
+        return 1
+    fi
+    tmp="$TB_TMPDIR"
+    log_info "kubectl-neat: downloading ${asset_url}"
+    if ! download_file "$checksum_url" "$tmp/checksums.txt"; then
+        TB_DETAIL="download failed (checksums)"
+        return 1
+    fi
+    cktext=$(<"$tmp/checksums.txt")
+    expected=$(checksum_for "$cktext" "$asset") || { TB_DETAIL="checksum entry not found for ${asset}"; return 1; }
+    if ! download_file "$asset_url" "$tmp/$asset"; then
+        TB_DETAIL="download failed"
+        return 1
+    fi
+    if ! verify_sha256 "$tmp/$asset" "$expected"; then
+        TB_DETAIL="checksum mismatch"
+        return 1
+    fi
+    if ! extract_archive "$tmp/$asset" "$tmp/x"; then
+        TB_DETAIL="extraction failed"
+        return 1
+    fi
+    src=$(_find_in_archive "$tmp/x" kubectl-neat)
+    [ -n "$src" ] || { TB_DETAIL="binary not found in archive"; return 1; }
+    if ! atomic_install "$src" "$CLI_TOOLBOX_HOME/bin/kubectl-neat"; then
+        TB_DETAIL="failed to place binary"
+        return 1
+    fi
+    ver=$(get_installed_version kubectl-neat)
+    manifest_record kubectl-neat release-binary "$ver" "$CLI_TOOLBOX_HOME/bin/kubectl-neat"
+    _finish_install kubectl-neat "$installed" "$ver"
+}
+
+
 _snapshot_shell_rc_state() {
     local snapdir="$1" home="${HOME:-}" f=""
     [ -n "$home" ] || return 0
@@ -2244,7 +2548,7 @@ run_uninstaller() {
                 fi
             fi
             ;;
-        coscli | kubectl | helm) _delete_release_binary "$name" ;;
+        coscli | kubectl | kubectl-neat | helm | eksctl) _delete_release_binary "$name" ;;
         syft | grype | trivy)
             provider=$(resolve_provider "$name" "${TB_OS:-linux}")
             if [ "$provider" = "brew" ]; then
@@ -2261,6 +2565,7 @@ run_uninstaller() {
                 _delete_package_cli "$name"
             fi
             ;;
+        cf) _delete_cf ;;
         oci) _delete_oci ;;
         agent) _delete_agent ;;
         claude | codex | agy) _delete_manifest_binary "$name" ;;
@@ -2308,13 +2613,16 @@ run_installer() {
         granted) install_granted ;;
         saml2aws) install_saml2aws ;;
         kubectl) install_kubectl ;;
+        kubectl-neat) install_kubectl_neat ;;
         helm) install_helm ;;
+        eksctl) install_eksctl ;;
         herdr) install_herdr ;;
         syft) install_syft ;;
         grype) install_grype ;;
         trivy) install_trivy ;;
         semgrep) install_semgrep ;;
         checkov) install_checkov ;;
+        cf) install_cf ;;
         oci) install_oci ;;
         opencode) install_opencode ;;
         agent) install_agent ;;

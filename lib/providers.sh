@@ -3,8 +3,8 @@
 # Requires lib/common.sh and lib/packages.sh to be sourced first.
 
 SUPPORTED_CLIS=(uv gh glow coscli rg mlr tccli aws gcloud granted saml2aws az terraform \
-    kubectl helm herdr oci opencode agent codebuddy claude codex agy \
-    syft grype trivy semgrep checkov)
+    kubectl kubectl-neat helm eksctl herdr oci opencode agent codebuddy claude codex agy \
+    syft grype trivy semgrep checkov cf)
 UNSUPPORTED_CLIS=()
 
 is_supported() {
@@ -83,7 +83,7 @@ resolve_provider() {
                 *) printf '%s' "unknown" ;;
             esac
             ;;
-        kubectl | helm)
+        kubectl | kubectl-neat | helm | eksctl)
             printf '%s' "release-binary"
             ;;
         syft | grype | trivy)
@@ -103,6 +103,9 @@ resolve_provider() {
                 darwin | linux) printf '%s' "uv-tool" ;;
                 *) printf '%s' "unknown" ;;
             esac
+            ;;
+        cf)
+            printf '%s' "npm-package"
             ;;
         herdr)
             case "$os" in
@@ -180,6 +183,82 @@ cli_uv_tool_package() {
 
 gcloud_sdk_root() {
     printf '%s' "$CLI_TOOLBOX_HOME/tools/google-cloud-sdk"
+}
+
+# npm registry helpers (npm-package provider)
+npm_registry_base() {
+    printf '%s' "${CLI_TOOLBOX_NPM_REGISTRY:-https://registry.npmjs.org}"
+}
+
+# npm_latest_version <pkg>: dist-tags.latest version from the official registry.
+npm_latest_version() {
+    local pkg="$1" body ver=""
+    body=$(http_get "$(npm_registry_base)/${pkg}/latest") || return 1
+    ver=$(printf '%s\n' "$body" \
+        | grep -o '"version"[[:space:]]*:[[:space:]]*"[0-9][^"]*"' \
+        | head -1 \
+        | sed 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][^"]*\)".*/\1/')
+    [ -n "$ver" ] || return 1
+    printf '%s\n' "$ver"
+}
+
+cf_versions_root() {
+    printf '%s' "$CLI_TOOLBOX_HOME/tools/cf/versions"
+}
+
+cf_managed_bin() {
+    printf '%s' "$CLI_TOOLBOX_HOME/bin/cf"
+}
+
+# Managed Node.js for cf: cf requires modern Node (^22.23.0 || ^24.22.0 || ^26.12.0
+# per its engines), so cli-toolbox isolates the latest v24 LTS under tools/node.
+cf_node_root() {
+    printf '%s' "$CLI_TOOLBOX_HOME/tools/node"
+}
+
+cf_node_bin() {
+    printf '%s' "$(cf_node_root)/bin/node"
+}
+
+cf_node_dist_base() {
+    printf '%s' "${CLI_TOOLBOX_NODE_DIST:-https://nodejs.org/dist}"
+}
+
+# cf_node_latest_version: latest patch release of the v24 LTS line, parsed from
+# the official SHASUMS256.txt (no API needed).
+cf_node_latest_version() {
+    local body ver=""
+    body=$(http_get "$(cf_node_dist_base)/latest-v24.x/SHASUMS256.txt") || return 1
+    ver=$(printf '%s\n' "$body" \
+        | sed -n 's/^.*node-v\([0-9][0-9.]*\)-linux-x64\.tar\.gz.*/\1/p' | head -1)
+    [ -n "$ver" ] || return 1
+    printf '%s\n' "$ver"
+}
+
+# cf_node_archive_name <ver>: official archive filename for the current platform.
+cf_node_archive_name() {
+    local ver="$1" os_label="" arch_label=""
+    case "$TB_OS" in
+        linux) os_label=linux ;;
+        darwin) os_label=darwin ;;
+        *) return 1 ;;
+    esac
+    case "$TB_ARCH" in
+        amd64) arch_label=x64 ;;
+        arm64) arch_label=arm64 ;;
+        *) return 1 ;;
+    esac
+    printf 'node-v%s-%s-%s.tar.gz' "$ver" "$os_label" "$arch_label"
+}
+
+cf_managed_version() {
+    local bin=""
+    bin=$(cf_managed_bin)
+    if [ -e "$bin" ] || [ -L "$bin" ]; then
+        _parse_version cf "$bin"
+        return 0
+    fi
+    return 1
 }
 
 gcloud_managed_bin() {
@@ -503,7 +582,7 @@ classify_path_provider() {
 
     if is_managed "$real" || is_managed "$path"; then
         case "$(cli_preferred_provider "$cli")" in
-            official-installer | official-archive | release-binary)
+            official-installer | official-archive | release-binary | npm-package)
                 printf '%s' "$(cli_preferred_provider "$cli")"
                 return 0
                 ;;
@@ -663,7 +742,7 @@ inspect_cli() {
                 return 0
             fi
             ;;
-        official-installer | release-binary)
+        official-installer | release-binary | npm-package)
             manifest_info=$(manifest_lookup "$name" 2>/dev/null) || manifest_info=""
             if [ -n "$manifest_info" ]; then
                 m_provider=${manifest_info%%$'\t'*}
@@ -730,9 +809,12 @@ list_latest_version() {
     provider=$(cli_preferred_provider "$name")
     case "$name" in
         glow | coscli | rg | mlr | opencode | granted | saml2aws | herdr \
-            | syft | grype | trivy)
+            | syft | grype | trivy | kubectl-neat | eksctl)
             body=$(github_release_json "$(list_repo "$name")" 2>/dev/null) || body=""
             [ -n "$body" ] && ver=$(github_version_from_json "$body" 2>/dev/null)
+            ;;
+        cf)
+            ver=$(npm_latest_version cf 2>/dev/null)
             ;;
         agent | claude | codex | agy | codebuddy)
             ver=$(official_installer_latest_version "$name" 2>/dev/null) || ver=""
@@ -797,6 +879,8 @@ list_repo() {
         granted) printf '%s' "fwdcloudsec/granted" ;;
         saml2aws) printf '%s' "Versent/saml2aws" ;;
         herdr) printf '%s' "herdrdev/herdr" ;;
+        eksctl) printf '%s' "eksctl-io/eksctl" ;;
+        kubectl-neat) printf '%s' "itaysk/kubectl-neat" ;;
         oci) printf '%s' "oracle/oci-cli" ;;
         syft) printf '%s' "anchore/syft" ;;
         grype) printf '%s' "anchore/grype" ;;

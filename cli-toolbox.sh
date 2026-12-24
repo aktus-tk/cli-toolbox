@@ -32,7 +32,7 @@ Usage:
 When install, list, or doctor is run without CLI arguments, targets.txt in the repo root is used.
 
 Supported CLIs (install explicitly when omitted from targets.txt):
-  az coscli oci kubectl helm
+  az coscli cf oci kubectl kubectl-neat helm eksctl
 
 AI agent CLIs (install explicitly; not in targets.txt by default):
   opencode agent (Cursor Agent CLI) codebuddy claude codex agy
@@ -192,6 +192,12 @@ doctor_config() {
             if [ -n "${HELM_CACHE_HOME:-}" ] || [ -d "$HOME/.config/helm" ]; then
                 found=yes
                 what="HELM_CACHE_HOME/~/.config/helm"
+            fi
+            ;;
+        eksctl)
+            if [ -n "${KUBECONFIG:-}" ] || [ -f "$HOME/.kube/config" ]; then
+                found=yes
+                what="KUBECONFIG/~/.kube/config"
             fi
             ;;
         oci)

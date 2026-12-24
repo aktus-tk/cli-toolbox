@@ -204,6 +204,79 @@ make_helm_fixture() {
     printf 'v%s\n' "$ver" >"$base/helm-latest-version"
 }
 
+make_kubectl_neat_fixture() {
+    local base="$1" ver="$2" asset root
+    asset="kubectl-neat_linux_amd64.tar.gz"
+    root="$base/assets/root"
+    mkdir -p "$root"
+    make_bin "$root/kubectl-neat" "echo \"kubectl-neat version: ${ver}\""
+    make_tarball "$root" "$base/assets/$asset" .
+    local hash
+    hash=$(sha256sum "$base/assets/$asset" | awk '{print $1}')
+    printf '%s  %s\n' "$hash" "$asset" >"$base/assets/checksums.txt"
+    mkdir -p "$base/api/repos/itaysk/kubectl-neat/releases"
+    cat >"$base/api/repos/itaysk/kubectl-neat/releases/latest" <<EOF
+{"tag_name": "v${ver}", "assets": [
+ {"name": "$asset", "browser_download_url": "file://$base/assets/$asset"},
+ {"name": "checksums.txt", "browser_download_url": "file://$base/assets/checksums.txt"}]}
+EOF
+}
+
+make_eksctl_fixture() {
+    local base="$1" ver="$2" asset root
+    asset="eksctl_Linux_amd64.tar.gz"
+    root="$base/assets/root"
+    mkdir -p "$root"
+    make_bin "$root/eksctl" "echo \"v${ver}\""
+    make_tarball "$root" "$base/assets/$asset" .
+    local hash
+    hash=$(sha256sum "$base/assets/$asset" | awk '{print $1}')
+    printf '%s  %s\n' "$hash" "$asset" >"$base/assets/eksctl_checksums.txt"
+    mkdir -p "$base/api/repos/eksctl-io/eksctl/releases"
+    cat >"$base/api/repos/eksctl-io/eksctl/releases/latest" <<EOF
+{"tag_name": "v${ver}", "name": "eksctl ${ver}", "assets": [
+ {"name": "$asset", "browser_download_url": "file://$base/assets/$asset"},
+ {"name": "eksctl_checksums.txt", "browser_download_url": "file://$base/assets/eksctl_checksums.txt"}]}
+EOF
+}
+
+make_cf_fixture() {
+    local base="$1" ver="$2" nver="24.22.0" hash node_root
+    # fake npm registry
+    mkdir -p "$base/npm/cf" "$base/bin"
+    printf '{"name": "cf", "version": "%s"}\n' "$ver" >"$base/npm/cf/latest"
+    {
+        printf '#!/bin/sh\n'
+        cat <<'SCRIPT'
+prefix=""
+pkg=""
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "--prefix" ]; then prefix="$a"; prev=""; continue; fi
+    if [ "$a" = "--prefix" ]; then prev="--prefix"; continue; fi
+    pkg="$a"
+done
+[ -n "$prefix" ] || exit 1
+ver="${pkg##*@}"
+[ -n "$ver" ] || ver="0.0.0"
+mkdir -p "$prefix/node_modules/.bin"
+printf '#!/bin/sh\necho "cf version %s"\n' "$ver" >"$prefix/node_modules/.bin/cf"
+chmod +x "$prefix/node_modules/.bin/cf"
+SCRIPT
+    } >"$base/bin/npm"
+    chmod +x "$base/bin/npm"
+    # fake official Node.js dist (version dir + latest-v24.x SHASUMS)
+    node_root="$base/node_root"
+    mkdir -p "$node_root/node-v${nver}-linux-x64/bin" "$base/node/v${nver}" "$base/node/latest-v24.x"
+    make_bin "$node_root/node-v${nver}-linux-x64/bin/node" "echo \"v${nver}\""
+    cp "$base/bin/npm" "$node_root/node-v${nver}-linux-x64/bin/npm"
+    tar -C "$node_root" -czf "$base/node/v${nver}/node-v${nver}-linux-x64.tar.gz" "node-v${nver}-linux-x64"
+    hash=$(sha256sum "$base/node/v${nver}/node-v${nver}-linux-x64.tar.gz" | awk '{print $1}')
+    printf '%s  node-v%s-linux-x64.tar.gz\n' "$hash" "$nver" \
+        >"$base/node/v${nver}/SHASUMS256.txt"
+    cp "$base/node/v${nver}/SHASUMS256.txt" "$base/node/latest-v24.x/SHASUMS256.txt"
+}
+
 make_coscli_fixture() {
     local base="$1" ver="$2" root
     root="$base/assets/root"
@@ -507,6 +580,9 @@ FIX_AGY=$(test_tmp); make_agy_installer_fixture "$FIX_AGY" 1.2.1
 FIX_HERDR=$(test_tmp); make_herdr_fixture "$FIX_HERDR" 0.9.3
 FIX_KUBECTL=$(test_tmp); make_kubectl_fixture "$FIX_KUBECTL" 1.30.0
 FIX_HELM=$(test_tmp); make_helm_fixture "$FIX_HELM" 3.14.0
+FIX_KUBECTL_NEAT=$(test_tmp); make_kubectl_neat_fixture "$FIX_KUBECTL_NEAT" 2.0.4
+FIX_EKSCTL=$(test_tmp); make_eksctl_fixture "$FIX_EKSCTL" 0.209.0
+FIX_CF=$(test_tmp); make_cf_fixture "$FIX_CF" 1.0.0
 new_home() { test_tmp; }
 
 setup_clean_env() {
@@ -661,6 +737,7 @@ PROV_OUT=$(
     resolve_provider terraform darwin; echo
     resolve_provider kubectl linux; echo
     resolve_provider helm darwin; echo
+    resolve_provider eksctl darwin; echo
     resolve_provider oci linux
 )
 assert_contains "resolve_provider gcloud archive" "$PROV_OUT" "official-archive"
@@ -670,6 +747,7 @@ assert_contains "resolve_provider terraform linux apt" "$PROV_OUT" "apt"
 assert_contains "resolve_provider terraform darwin brew" "$PROV_OUT" "brew"
 assert_contains "resolve_provider kubectl release-binary" "$PROV_OUT" "release-binary"
 assert_contains "resolve_provider helm release-binary" "$PROV_OUT" "release-binary"
+assert_contains "resolve_provider eksctl release-binary" "$PROV_OUT" "release-binary"
 assert_contains "resolve_provider oci linux uv-tool" "$PROV_OUT" "uv-tool"
 
 OCI_DARWIN_PROV=$(
@@ -1144,6 +1222,103 @@ HELM_OUT=$(
 )
 assert_contains "helm installs" "$HELM_OUT" "state=installed"
 assert_contains "helm version" "$HELM_OUT" "ver=3.14.0"
+
+KN_VER=$(
+    source_libs
+    H=$(test_tmp)
+    make_bin "$H/bin/kubectl-neat" 'echo "kubectl-neat version: 2.0.4"'
+    _parse_version kubectl-neat "$H/bin/kubectl-neat"
+)
+assert_contains "kubectl-neat version parse" "$KN_VER" "2.0.4"
+
+KUBECTL_NEAT_OUT=$(
+    H=$(new_home)
+    setup_clean_env "$H"
+    export CLI_TOOLBOX_API_BASE="file://$FIX_KUBECTL_NEAT/api"
+    export TB_OS=linux TB_ARCH=amd64
+    source_libs
+    install_kubectl_neat
+    printf 'state=%s ver=%s\n' "$TB_STATE" "$(get_installed_version kubectl-neat)"
+)
+assert_contains "kubectl-neat installs" "$KUBECTL_NEAT_OUT" "state=installed"
+assert_contains "kubectl-neat version" "$KUBECTL_NEAT_OUT" "ver=2.0.4"
+
+EKSCTL_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/eksctl" 'echo "0.209.0"'
+    source_libs
+    _parse_version eksctl "$H/bin/eksctl"
+)
+assert_contains "eksctl version parse" "$EKSCTL_VER" "0.209.0"
+
+EKSCTL_OUT=$(
+    H=$(new_home)
+    setup_clean_env "$H"
+    export CLI_TOOLBOX_API_BASE="file://$FIX_EKSCTL/api"
+    export TB_OS=linux TB_ARCH=amd64
+    source_libs
+    install_eksctl
+    printf 'state=%s ver=%s\n' "$TB_STATE" "$(get_installed_version eksctl)"
+)
+assert_contains "eksctl installs" "$EKSCTL_OUT" "state=installed"
+assert_contains "eksctl version" "$EKSCTL_OUT" "ver=0.209.0"
+
+CF_VER=$(
+    H=$(new_home)
+    make_bin "$H/bin/cf" 'echo "cf version 1.0.0"'
+    source_libs
+    _parse_version cf "$H/bin/cf"
+)
+assert_contains "cf version parse" "$CF_VER" "1.0.0"
+
+CF_OUT=$(
+    H=$(new_home)
+    setup_clean_env "$H"
+    export CLI_TOOLBOX_NPM_REGISTRY="file://$FIX_CF/npm"
+    export CLI_TOOLBOX_NODE_DIST="file://$FIX_CF/node"
+    export TB_OS=linux TB_ARCH=amd64
+    source_libs
+    install_cf
+    printf 'state=%s ver=%s bin=%s node=%s\n' "$TB_STATE" "$(get_installed_version cf)" \
+        "$([ -x "$H/bin/cf" ] && echo yes || echo no)" \
+        "$([ -x "$H/tools/node/bin/node" ] && echo yes || echo no)"
+)
+assert_contains "cf installs" "$CF_OUT" "state=installed"
+assert_contains "cf version" "$CF_OUT" "ver=1.0.0"
+assert_contains "cf binary exists" "$CF_OUT" "bin=yes"
+assert_contains "cf managed node installed" "$CF_OUT" "node=yes"
+
+CF_UNCHANGED=$(
+    H=$(new_home)
+    setup_clean_env "$H"
+    export CLI_TOOLBOX_NPM_REGISTRY="file://$FIX_CF/npm"
+    export CLI_TOOLBOX_NODE_DIST="file://$FIX_CF/node"
+    export TB_OS=linux TB_ARCH=amd64
+    source_libs
+    install_cf >/dev/null
+    install_cf
+    printf 'state=%s\n' "$TB_STATE"
+)
+assert_contains "cf re-run unchanged" "$CF_UNCHANGED" "state=unchanged"
+
+CF_DELETE=$(
+    H=$(new_home)
+    setup_clean_env "$H"
+    export CLI_TOOLBOX_NPM_REGISTRY="file://$FIX_CF/npm"
+    export CLI_TOOLBOX_NODE_DIST="file://$FIX_CF/node"
+    export TB_OS=linux TB_ARCH=amd64
+    source_libs
+    install_cf >/dev/null
+    run_uninstaller cf
+    printf 'state=%s bin=%s tools=%s node=%s\n' "$TB_STATE" \
+        "$([ -e "$H/bin/cf" ] && echo yes || echo no)" \
+        "$([ -d "$H/tools/cf" ] && echo yes || echo no)" \
+        "$([ -d "$H/tools/node" ] && echo yes || echo no)"
+)
+assert_contains "cf delete" "$CF_DELETE" "state=deleted"
+assert_contains "cf delete removes bin" "$CF_DELETE" "bin=no"
+assert_contains "cf delete removes tools" "$CF_DELETE" "tools=no"
+assert_contains "cf delete removes node" "$CF_DELETE" "node=no"
 
 OCI_OUT=$(
     H=$(new_home)

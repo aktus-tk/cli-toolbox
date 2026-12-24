@@ -181,6 +181,9 @@ _parse_version() {
             out=$("$path" version --client 2>/dev/null \
                 | sed -n 's/.*Client Version: v\?\([0-9][^ ]*\).*/\1/p' | head -1)
             ;;
+        kubectl-neat)
+            out=$("$path" version 2>/dev/null | sed -n 's/^kubectl-neat version: \([0-9][^ ]*\).*/\1/p' | head -1)
+            ;;
         herdr)
             out=$("$path" --version 2>/dev/null | sed -n 's/^herdr \([0-9][^ ]*\).*/\1/p' | head -1)
             ;;
@@ -190,6 +193,15 @@ _parse_version() {
                 out=$("$path" version 2>/dev/null \
                     | sed -n 's/.*Version:"\([^"]*\)".*/\1/p' | head -1)
                 out=$(normalize_version "$out")
+            fi
+            ;;
+        eksctl)
+            out=$("$path" version 2>/dev/null | sed -n '1s/^v\?\([0-9][^ ]*\).*/\1/p' | head -1)
+            ;;
+        cf)
+            out=$("$path" --version 2>/dev/null | sed -n 's/^cf version \([0-9][^ ]*\).*/\1/p' | head -1)
+            if [ -z "$out" ]; then
+                out=$("$path" --version 2>/dev/null | sed -n '1s/^\([0-9][^ ]*\).*/\1/p' | head -1)
             fi
             ;;
         oci)
