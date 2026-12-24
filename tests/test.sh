@@ -685,6 +685,12 @@ assert_contains "ensure_unzip via brew" "$ENSURE_UNZIP_BREW" "ok"
 ZIP_EXTRACT_OUT=$(
     source_libs
     ensure_unzip() { return 1; }
+    # Pretend unzip is missing without stripping PATH (mkdir and other tools often
+    # live beside unzip in /usr/bin).
+    cmd_exists() {
+        [ "$1" = unzip ] && return 1
+        command -v "$1" >/dev/null 2>&1
+    }
     base=$(test_tmp)
     mkdir -p "$base/src/sub"
     printf 'hello\n' >"$base/src/sub/file.txt"
@@ -698,10 +704,7 @@ with zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED) as z:
             z.write(p, os.path.relpath(p, src))
 PY
     out=$(test_tmp)
-    PATH_NO_UNZIP=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r d; do
-        [ -x "$d/unzip" ] || printf '%s\n' "$d"
-    done | paste -sd: -)
-    PATH="$PATH_NO_UNZIP" extract_archive "$base/test.zip" "$out" \
+    extract_archive "$base/test.zip" "$out" \
         && test -f "$out/sub/file.txt" && printf 'ok'
 )
 assert_contains "extract_archive zip without unzip" "$ZIP_EXTRACT_OUT" "ok"
